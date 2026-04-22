@@ -1,7 +1,7 @@
 package zio.dynamodb
 
 import zio.Chunk
-import zio.schema.Schema
+import zio.blocks.schema.Schema
 import scala.collection.immutable.{ Map, Set }
 
 trait ToAttributeValue[A] {
@@ -83,7 +83,7 @@ trait ToAttributeValueLowPriorityImplicits0 extends ToAttributeValueLowPriorityI
 trait ToAttributeValueLowPriorityImplicits1 {
   implicit val nullToAttributeValue: ToAttributeValue[Null] = (_: Null) => AttributeValue.Null
 
-  implicit def schemaToAttributeValue[A](implicit schema: Schema[A]): ToAttributeValue[A] =
+  implicit def schemaToAttributeValue[A](using schema: Schema[A]): ToAttributeValue[A] =
     (a: A) => {
       val enc = Codec.encoder(schema)
       enc(a)

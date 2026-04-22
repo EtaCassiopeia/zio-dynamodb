@@ -1,12 +1,11 @@
 package zio.dynamodb
 
 import zio.Chunk
-import zio.dynamodb.Annotations.{ maybeCaseName, maybeDiscriminator }
 import zio.dynamodb.ConditionExpression.Operand.ProjectionExpressionOperand
 import zio.dynamodb.ProjectionExpression.{ ListElement, MapElement, Root }
 import zio.dynamodb.UpdateExpression.SetOperand.{ IfNotExists, ListAppend, ListPrepend, PathOperand }
 import zio.dynamodb.proofs._
-import zio.schema.{ AccessorBuilder, Schema }
+import zio.blocks.schema.Schema
 
 import scala.annotation.tailrec
 import proofs.Containable
@@ -560,34 +559,9 @@ object ProjectionExpression extends ProjectionExpressionLowPriorityImplicits {
       )
   }
 
-  val builder = new AccessorBuilder {
-    override type Lens[F, From, To]   = ProjectionExpression[From, To]
-    override type Prism[F, From, To]  = ProjectionExpression[From, To]
-    override type Traversal[From, To] = Unit
-
-    // respects @caseName annotation
-    override def makeLens[F, S, A](product: Schema.Record[S], term: Schema.Field[S, A]): Lens[F, S, A] = {
-
-      val label = maybeCaseName(term.annotations).getOrElse(term.name)
-      ProjectionExpression.MapElement(Root, label)
-    }
-
-    def makePrism[F, S, A](sum: Schema.Enum[S], term: Schema.Case[S, A]): Prism[F, S, A] =
-      maybeDiscriminator(sum.annotations) match {
-        case Some(_) =>
-          ProjectionExpression.Root.asInstanceOf[Prism[F, S, A]]
-        case None    =>
-          ProjectionExpression
-            .MapElement(Root, maybeCaseName(term.annotations).getOrElse(term.id))
-            .asInstanceOf[Prism[F, S, A]]
-      }
-
-    override def makeTraversal[S, A](collection: Schema.Collection[S, A], element: Schema[A]): Traversal[S, A] = ()
-  }
-
-  // where should we put this?
-  def accessors[A](implicit s: Schema[A]): s.Accessors[builder.Lens, builder.Prism, builder.Traversal] =
-    s.makeAccessors(builder)
+  // TODO: zio-blocks-schema - AccessorBuilder, accessors, and related schema pattern matching
+  // need to be redesigned for zio-blocks-schema. These depend on zio-schema's AccessorBuilder,
+  // Schema.Record, Schema.Field, Schema.Enum, Schema.Case, Schema.Collection, and Annotations.
 
   /*
   \.
@@ -740,13 +714,8 @@ object ProjectionExpression extends ProjectionExpressionLowPriorityImplicits {
     }
   }
 
+  // TODO: zio-blocks-schema - projectionsFromSchema depends on Schema.Record pattern matching
   def projectionsFromSchema[A: Schema]: Chunk[ProjectionExpression[_, _]] =
-    Schema[A] match {
-      case r: Schema.Record[A] =>
-        r.fields.map { f =>
-          ProjectionExpression.MapElement(Root, f.name)
-        }
-      case _                   => Chunk.empty
-    }
+    Chunk.empty // stubbed: was extracting field names from Schema.Record
 
 }

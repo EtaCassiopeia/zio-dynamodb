@@ -45,7 +45,7 @@ lazy val root =
   project
     .in(file("."))
     .settings(publish / skip := true)
-    .aggregate(zioDynamodb, zioDynamodbCe, zioDynamodbFuture, zioDynamodbJson, examples, benchmarks, docs)
+    .aggregate(zioDynamodb)
 
 lazy val zioDynamodb = module("zio-dynamodb", "dynamodb")
   .enablePlugins(BuildInfoPlugin)
@@ -62,19 +62,13 @@ lazy val zioDynamodb = module("zio-dynamodb", "dynamodb")
       "dev.zio" %% "zio-test-sbt"          % zioVersion       % "it,test",
       "dev.zio" %% "zio-mock"              % zioMockVersion   % "it,test",
       "dev.zio" %% "zio-json"              % zioJsonVersion   % "it,test",
-      "dev.zio" %% "zio-schema-json"       % zioSchemaVersion % "it,test",
-      "dev.zio" %% "zio-schema"            % zioSchemaVersion,
-      "dev.zio" %% "zio-schema-derivation" % zioSchemaVersion,
+      "dev.zio"                    %% "zio-blocks-schema"          % "0.0.33",
+      "io.github.etacassiopeia"    %% "zio-blocks-schema-dynamodb" % "0.0.1+3-cc04c833-SNAPSHOT",
+      "software.amazon.awssdk"      % "dynamodb"                   % "2.31.61",
       "dev.zio" %% "zio-aws-netty"         % zioAwsVersion,
       "dev.zio" %% "zio-aws-dynamodb"      % zioAwsVersion
     ),
-    libraryDependencies ++= {
-      if (scalaVersion.value == Scala3) Seq()
-      else
-        Seq(
-          "org.scala-lang" % "scala-reflect" % scalaVersion.value
-        )
-    },
+    resolvers += Resolver.defaultLocal,
     testFrameworks := Seq(new TestFramework("zio.test.sbt.ZTestFramework")),
     Compile / sourceGenerators += Def.task {
       val dir                      = (Compile / sourceManaged).value
@@ -237,37 +231,6 @@ lazy val zioDynamodb = module("zio-dynamodb", "dynamodb")
       )
       Seq(file)
     }.taskValue,
-    Compile / sourceGenerators += Def.task {
-      val dir                      = (Compile / sourceManaged).value
-      val file                     = dir / "zio" / "dynamodb" / "GeneratedCaseClassDecoders.scala"
-      def upperAlpha(i: Int): Char = (('A'.toInt - 1) + i).toChar
-      val applyMethods             = (1 to 22).map { i =>
-        val constructorParams = (1 to i)
-          .map(p => s"xs(${p - 1}).asInstanceOf[${upperAlpha(p)}]")
-          .mkString(", ")
-        val fieldParams       = (1 to i).map(p => s"schema.field${if (i == 1) "" else p.toString}").mkString(",")
-        val fieldTypes        = (1 to i).map(p => s"${upperAlpha(p)}").mkString(", ")
-        val schemaConstruct   = if (i == 1) "schema.defaultConstruct" else "schema.construct"
-        s"""def caseClass${i}Decoder[$fieldTypes, Z](schema: Schema.CaseClass${i}[$fieldTypes, Z]): Decoder[Z] =  { (av: AttributeValue) =>
-           |    Codec.Decoder.decodeFields(av, $fieldParams).map { xs =>
-           |      $schemaConstruct($constructorParams)
-           |    }
-           |  }""".stripMargin
-      }
-      IO.write(
-        file,
-        s"""package zio.dynamodb
-           |
-           |import zio.schema.Schema
-           |
-           |private[dynamodb] trait GeneratedCaseClassDecoders {
-           |
-           |  ${applyMethods.mkString("\n\n  ")}
-           |
-           |}""".stripMargin
-      )
-      Seq(file)
-    }.taskValue
   )
   .settings(
     stdSettings("zio-dynamodb")

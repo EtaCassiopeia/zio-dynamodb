@@ -90,19 +90,10 @@ object BuildHelper {
       name := s"$prjName",
       organization := "dev.zio",
       homepage := Some(url("https://github.com/zio/zio-dynamodb")),
-      crossScalaVersions := Seq(Scala213, Scala3),
-      ThisBuild / scalaVersion := Scala213,
+      crossScalaVersions := Seq(Scala3),
+      ThisBuild / scalaVersion := Scala3,
       scalacOptions := stdOptions ++ extraOptions(scalaVersion.value),
-      libraryDependencies ++= {
-        if (scalaVersion.value == Scala3) Seq()
-        else
-          Seq(
-            ("com.github.ghik"                % "silencer-lib"    % SilencerVersion % Provided)
-              .cross(CrossVersion.full),
-            compilerPlugin(("com.github.ghik" % "silencer-plugin" % SilencerVersion).cross(CrossVersion.full)),
-            compilerPlugin(("org.typelevel"  %% "kind-projector"  % "0.13.4").cross(CrossVersion.full))
-          )
-      },
+      libraryDependencies ++= Seq(),
       incOptions ~= (_.withLogRecompileOnMacro(false))
     )
 }

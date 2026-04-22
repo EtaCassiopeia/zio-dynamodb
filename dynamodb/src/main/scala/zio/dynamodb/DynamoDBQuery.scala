@@ -27,7 +27,7 @@ import zio.dynamodb.DynamoDBQuery.{
 }
 import zio.dynamodb.UpdateExpression.Action
 import zio.prelude.ForEachOps
-import zio.schema.Schema
+import zio.blocks.schema.Schema
 import zio.stream.Stream
 import zio.{ Chunk, Schedule, ZIO }
 import scala.annotation.nowarn
@@ -552,84 +552,16 @@ object DynamoDBQuery {
   ): DynamoDBQuery[From, Either[ItemError, From]] =
     get(tableName, primaryKeyExpr.asAttrMap, ProjectionExpression.projectionsFromSchema[From])
 
-  /**
-   * Sometimes we want to save top level sum types to DynamoDB and we want to retrieve them back as the subtype
-   * with expressions in terms of the subtype as well.
-   * `getWithNarrow` does a `get` with a safe narrow operation from type `From` to `To`.
-   * If the narrow fails it returns a Decoding error with details of the cast failure in the message.
-   *
-   * Requires implicit schemas in scope which ensure that `From` is an enum (sealed trait) and `To` is a subtype.
-   *
-   * Note this is an experimental API and may be subject to change.
-   */
-  def getWithNarrow[From: Schema.Enum, To <: From: Schema](tableName: String)(
-    primaryKeyExpr: KeyConditionExpr.PrimaryKeyExpr[To]
-  ): DynamoDBQuery[From, Either[ItemError, To]] = {
+  // TODO: zio-blocks-schema - getWithNarrow and narrow depend on zio-schema's Schema.Enum, Schema.Case, Schema.Lazy, Schema.Record
+  // These need to be redesigned for zio-blocks-schema's enum representation
 
-    def getWithNarrowedKeyCondExpr[From: Schema.Enum, To <: From](tableName: String)(
-      primaryKeyExpr: KeyConditionExpr.PrimaryKeyExpr[To]
-    ): DynamoDBQuery[From, Either[ItemError, From]] =
-      get(tableName, primaryKeyExpr.asAttrMap, ProjectionExpression.projectionsFromSchema[From])
+  // def getWithNarrow[From: Schema.Enum, To <: From: Schema](tableName: String)(
+  //   primaryKeyExpr: KeyConditionExpr.PrimaryKeyExpr[To]
+  // ): DynamoDBQuery[From, Either[ItemError, To]] = ???
 
-    getWithNarrowedKeyCondExpr[From, To](tableName)(primaryKeyExpr).map {
-      case Right(found) =>
-        narrow[From, To](found).left.map(DynamoDBError.ItemError.DecodingError.apply)
-
-      case Left(error)  => Left(error)
-    }
-  }
-
-  /**
-   * Safely narrows `a: From` to subtype type `To` and requires that there are implicit schemas in scope which
-   * gives us a guarantee that `From` is an enum (sealed trait) and `To` is a subtype. Note that `To` itself can be an enum.
-   */
-  private[dynamodb] def narrow[From: Schema.Enum, To <: From: Schema](
-    a: From
-  ): Either[String, To] = {
-    val fromEnumSchema: Schema.Enum[From]            = implicitly[Schema.Enum[From]]
-    val toSchema: Schema[To]                         = Schema[To]
-    val maybeSchemaOfA: Option[Schema.Case[From, _]] = fromEnumSchema.caseOf(a)
-
-    val toSchemaId: String =
-      toSchema match {
-        case s: Schema.Enum[_]   => s.id.name
-        case s: Schema.Record[_] => s.id.name
-        case s: Schema[_]        => s.toString
-      }
-
-    def schemaOfAFoundInTargetSchema(schemaOfA: Schema[_], targetSchema: Schema[_]): Boolean =
-      targetSchema match {
-        case enumSchema: Schema.Enum[_] =>
-          enumSchema.cases.exists { c =>
-            c.schema match {
-              case Schema.Lazy(s)    => s() == schemaOfA
-              case e: Schema.Enum[_] => schemaOfAFoundInTargetSchema(schemaOfA, e)
-              case _                 => false
-            }
-          }
-        case _                          => false
-      }
-
-    maybeSchemaOfA match {
-      case Some(c @ Schema.Case(_, Schema.Lazy(s), _, _, _, _)) =>
-        val schemaOfA = s()
-        if (schemaOfA == toSchema || schemaOfAFoundInTargetSchema(schemaOfA, toSchema))
-          Right(a.asInstanceOf[To])
-        else
-          Left(
-            s"failed to narrow - found type ${c.id} but expected type $toSchemaId"
-          )
-      case Some(c)                                              =>
-        val schemaOfA = c.schema
-        schemaOfA == toSchema || schemaOfAFoundInTargetSchema(schemaOfA, toSchema) match {
-          case true => Right(a.asInstanceOf[To])
-          case _    => Left(s"failed to narrow - found type ${c.id} but expected type $toSchemaId")
-        }
-      case None                                                 =>
-        // this should never happen as we have a compile time proof
-        Left(s"failed to narrow - argument is not a subtype of ${fromEnumSchema.id.name}")
-    }
-  }
+  // private[dynamodb] def narrow[From: Schema.Enum, To <: From: Schema](
+  //   a: From
+  // ): Either[String, To] = ???
 
   private def get[A: Schema](
     tableName: String,
@@ -644,7 +576,7 @@ object DynamoDBQuery {
 
   private[dynamodb] def fromItem[A: Schema](item: Item): Either[ItemError, A] = {
     val av = ToAttributeValue.attrMapToAttributeValue.toAttributeValue(item)
-    av.decode(Schema[A])
+    av.decode(using Schema[A])
   }
 
   def putItem(tableName: String, item: Item): DynamoDBQuery[Any, Option[Item]] = PutItem(TableName(tableName), item)
@@ -652,29 +584,15 @@ object DynamoDBQuery {
   def put[A: Schema](tableName: String, a: A): DynamoDBQuery[A, Option[A]] =
     putItem(tableName, toItem(a)).map(_.flatMap(item => fromItem(item).toOption))
 
-  /**
-   * It is common to save the top level sum type to DynamoDB and often we want to save them back as the subtype
-   * with expressions in terms of the subtype as well.
-   * `putWithNarrow` does a `put` of type `To` which is widened to type `From` before the save to ensure that the discriminator is saved,
-   * and narrows the returned DynamoDBQuery to `To` .
-   *
-   * Requires implicit schemas in scope which ensure that `From` is an enum (sealed trait) and `To` is a subtype.
-   *
-   * Note this is an experimental API and may be subject to change.
-   */
-  def putWithNarrow[From: Schema.Enum, To <: From: Schema](
-    tableName: String,
-    a: To
-  ): DynamoDBQuery[To, Option[To]] = {
-    val fromEnumSchema = implicitly[Schema.Enum[From]]
-    val toSchema       = Schema[To]
-    putItem(tableName, toItem(a.asInstanceOf[From])(fromEnumSchema))
-      .map(_.flatMap(item => fromItem(item)(toSchema).toOption))
-  }
+  // TODO: zio-blocks-schema - putWithNarrow depends on zio-schema's Schema.Enum
+  // def putWithNarrow[From: Schema.Enum, To <: From: Schema](
+  //   tableName: String,
+  //   a: To
+  // ): DynamoDBQuery[To, Option[To]] = ???
 
-  private[dynamodb] def toItem[A](a: A)(implicit schema: Schema[A]): Item =
+  private[dynamodb] def toItem[A](a: A)(using schema: Schema[A]): Item =
     FromAttributeValue.attrMapFromAttributeValue
-      .fromAttributeValue(AttributeValue.encode(a)(schema))
+      .fromAttributeValue(AttributeValue.encode(a)(using schema))
       .getOrElse(throw new Exception(s"error encoding $a"))
 
   def update[From: Schema](tableName: String)(primaryKeyExpr: KeyConditionExpr.PrimaryKeyExpr[From])(

@@ -1,7 +1,7 @@
 package zio
 
 import zio.dynamodb.DynamoDBError.ItemError
-import zio.schema.Schema
+import zio.blocks.schema.Schema
 import zio.stream.{ ZSink, ZStream }
 
 package object dynamodb {
